@@ -2,9 +2,9 @@ name: Test and Build
 
 # Produces the "Test and Build" status check that the FreeForCharity org-wide
 # ruleset requires. This repo had no job by that name, so FFC-Cloudflare-
-# Automation workflow 756 added one that checks repository hygiene,
-# then checks repository hygiene (valid JSON, no merge conflict markers, no
-# oversized files). Extend it with real tests as the repo grows; keep the job
+# Automation workflow 756 added one that checks syntax and repository hygiene
+# (valid JSON, no merge conflict markers, no oversized files). Extend it
+# with real tests as the repo grows; keep the job
 # name "Test and Build" so the required check keeps reporting.
 
 on:
@@ -42,12 +42,16 @@ jobs:
       - name: Repository hygiene
         shell: bash
         run: |
-          python3 - <<'PY'
+          # The runner image's own python3 ships PyYAML; actions/setup-python puts
+          # one without it first on PATH, so prefer /usr/bin/python3.
+          PYBIN=/usr/bin/python3; [ -x "$PYBIN" ] || PYBIN=python3
+          "$PYBIN" - <<'PY'
           import json, os, subprocess, sys
           try:
               import yaml
           except ImportError:
               yaml = None
+              print('::notice::PyYAML not available; skipping the YAML parse check')
           files = [f for f in subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0') if f]
           jsonc = ('tsconfig', 'jsconfig', '.eslintrc', 'devcontainer', '.vscode/')
           text = ('.html', '.htm', '.css', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.json', '.yml', '.yaml', '.py', '.md')
