@@ -5,6 +5,8 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The required "ci" check must also report in the merge queue.
+  merge_group:
   workflow_dispatch:
 
 permissions:

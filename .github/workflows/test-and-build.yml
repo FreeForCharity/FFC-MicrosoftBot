@@ -1,0 +1,90 @@
+name: Test and Build
+
+# Produces the "Test and Build" status check that the FreeForCharity org-wide
+# ruleset requires. This repo had no job by that name, so FFC-Cloudflare-
+# Automation workflow 756 added one that checks syntax and repository hygiene
+# (valid JSON, no merge conflict markers, no oversized files). Extend it
+# with real tests as the repo grows; keep the job
+# name "Test and Build" so the required check keeps reporting.
+
+on:
+  pull_request:
+  # A merge queue waits for the required check on the merge group.
+  merge_group:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-and-build:
+    name: Test and Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          git ls-files -z '*.js' '*.mjs' '*.cjs' ':!:**/node_modules/**' ':!:node_modules/**' \
+            | xargs -0 -r -n1 node --check
+      - name: Repository hygiene
+        shell: bash
+        run: |
+          # The runner image's own python3 ships PyYAML; actions/setup-python puts
+          # one without it first on PATH, so prefer /usr/bin/python3.
+          PYBIN=/usr/bin/python3; [ -x "$PYBIN" ] || PYBIN=python3
+          "$PYBIN" - <<'PY'
+          import json, os, subprocess, sys
+          try:
+              import yaml
+          except ImportError:
+              yaml = None
+              print('::notice::PyYAML not available; skipping the YAML parse check')
+          files = [f for f in subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0') if f]
+          jsonc = ('tsconfig', 'jsconfig', '.eslintrc', 'devcontainer', '.vscode/')
+          text = ('.html', '.htm', '.css', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.json', '.yml', '.yaml', '.py', '.md')
+          errors = []
+          for f in files:
+              if not os.path.isfile(f):
+                  continue
+              size = os.path.getsize(f)
+              if size > 50 * 1024 * 1024:
+                  errors.append(f'{f}: {size} bytes is over the 50 MB GitHub warns about')
+              if size > 5 * 1024 * 1024:
+                  continue
+              if f.endswith('.json') and not any(j in f for j in jsonc):
+                  try:
+                      raw = open(f, 'rb').read()
+                      enc = 'utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig'
+                      json.loads(raw.decode(enc))
+                  except Exception as e:
+                      errors.append(f'{f}: invalid JSON ({e})')
+              if yaml and f.startswith('.github/') and f.endswith(('.yml', '.yaml')):
+                  try:
+                      with open(f, encoding='utf-8-sig') as fh:
+                          list(yaml.safe_load_all(fh))
+                  except Exception as e:
+                      errors.append(f'{f}: invalid YAML ({e})')
+              if f.endswith(text):
+                  with open(f, encoding='utf-8', errors='replace') as fh:
+                      for n, line in enumerate(fh, 1):
+                          if line.startswith(('<<<<<<< ', '>>>>>>> ')):
+                              errors.append(f'{f}:{n}: merge conflict marker')
+                              break
+          for e in errors:
+              print(f'::error::{e}')
+          print(f'Checked {len(files)} tracked files; {len(errors)} problem(s).')
+          sys.exit(1 if errors else 0)
+          PY
